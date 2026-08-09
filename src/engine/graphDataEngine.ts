@@ -64,21 +64,17 @@ export class GraphDataEngine {
       });
     }
 
-    // 3. Backfill with Vault Markdown Files (Only if hideUnconnectedNodes is disabled)
+    // 3. Backfill with Vault Markdown Files so full graph context is always preserved
     const allVaultFiles = this.app.vault.getMarkdownFiles();
-    const shouldHideUnconnected = settings.hideUnconnectedNodes !== false;
-
-    if (!shouldHideUnconnected) {
-      allVaultFiles.forEach((file) => {
-        if (candidateMap.size < nodeLimit && !candidateMap.has(file.path)) {
-          candidateMap.set(file.path, {
-            path: file.path,
-            score: file.path === focusPath ? 1.0 : 0.5,
-            title: file.basename,
-          });
-        }
-      });
-    }
+    allVaultFiles.forEach((file) => {
+      if (candidateMap.size < nodeLimit && !candidateMap.has(file.path)) {
+        candidateMap.set(file.path, {
+          path: file.path,
+          score: file.path === focusPath ? 1.0 : 0.1,
+          title: file.basename,
+        });
+      }
+    });
 
     // Convert candidateMap into GraphNodes
     const candidateList = Array.from(candidateMap.values());
@@ -211,11 +207,7 @@ export class GraphDataEngine {
       }
     }
 
-    // 5. Filter out unconnected nodes if hideUnconnectedNodes is enabled
-    const finalNodes = shouldHideUnconnected
-      ? nodes.filter((n) => n.isFocus || (nodeEdgeCounts.get(n.path) || 0) > 0)
-      : nodes;
-
-    return { nodes: finalNodes, edges };
+    // 5. Always preserve all candidate nodes so whole graph context is maintained
+    return { nodes, edges };
   }
 }

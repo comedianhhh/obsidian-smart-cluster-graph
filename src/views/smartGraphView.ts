@@ -659,7 +659,7 @@ export class SmartGraphView extends ItemView {
     // Focus cluster anchor strictly at (0, 0)
     const centerX = 0;
     const centerY = 0;
-    const radius = 220;
+    const radius = 160;
 
     let focusClusterId = clusterIds[0];
     this.currentClusters.forEach((c, id) => {
@@ -687,42 +687,42 @@ export class SmartGraphView extends ItemView {
     // 1. Cluster Anchor Force
     this.graphInstance.d3Force(
       'clusterX',
-      forceX<GraphNode>((node) => anchors.get(node.clusterId)?.x ?? 0).strength(0.22)
+      forceX<GraphNode>((node) => anchors.get(node.clusterId)?.x ?? 0).strength(0.38)
     );
 
     this.graphInstance.d3Force(
       'clusterY',
-      forceY<GraphNode>((node) => anchors.get(node.clusterId)?.y ?? 0).strength(0.22)
+      forceY<GraphNode>((node) => anchors.get(node.clusterId)?.y ?? 0).strength(0.38)
     );
 
     // 2. Central Attraction
-    this.graphInstance.d3Force('centerGravityX', forceX<GraphNode>(0).strength(0.08));
-    this.graphInstance.d3Force('centerGravityY', forceY<GraphNode>(0).strength(0.08));
+    this.graphInstance.d3Force('centerGravityX', forceX<GraphNode>(0).strength(0.12));
+    this.graphInstance.d3Force('centerGravityY', forceY<GraphNode>(0).strength(0.12));
 
-    // 3. Charge force (Stronger repulsion to push unconnected / isolated nodes apart)
+    // 3. Compact Charge force
     this.graphInstance.d3Force(
       'charge',
-      forceManyBody<GraphNode>().strength((node) => (node.clusterId.startsWith('isolated-') ? -220 : node.isRepresentative || node.isFocus ? -120 : -80))
+      forceManyBody<GraphNode>().strength((node) => (node.clusterId.startsWith('isolated-') ? -45 : node.isRepresentative || node.isFocus ? -35 : -25))
     );
 
-    // 4. Collision force
+    // 4. Compact Collision force
     this.graphInstance.d3Force(
       'collision',
       forceCollide<GraphNode>()
-        .radius((node) => (node.isRepresentative || node.isFocus ? 28 : 20))
-        .strength(0.9)
+        .radius((node) => (node.isRepresentative || node.isFocus ? 14 : 10))
+        .strength(0.85)
     );
 
-    // 5. Link force
+    // 5. Compact Link force
     this.graphInstance.d3Force(
       'link',
       forceLink<GraphNode, GraphEdge>()
-        .distance((edge: GraphEdge) => (edge.type === 'semantic' ? 120 : 60))
+        .distance((edge: GraphEdge) => (edge.type === 'semantic' ? 55 : 35))
         .strength((edge: GraphEdge) => {
           const s = typeof edge.source === 'object' ? edge.source : this.currentNodes.find((n) => n.id === edge.source);
-          const t = typeof edge.target === 'object' ? edge.target : this.currentNodes.find((n) => n.id === edge.target);
-          if (s && t && s.clusterId === t.clusterId) return 0.35;
-          return 0.06;
+          const t = typeof edge.target === 'object' ? edge.target.id : (edge.target as any).id;
+          if (s && t && s.clusterId === (this.currentNodes.find(n => n.id === t)?.clusterId)) return 0.45;
+          return 0.08;
         })
     );
   }
@@ -742,8 +742,8 @@ export class SmartGraphView extends ItemView {
       this.plugin.settings.minimumClusterSize
     );
 
-    // Exclude orphan background nodes completely
-    const primaryNodes = clusteredNodes.filter((n) => !n.isOrphan);
+    // Keep all clustered nodes so graph clusters remain visible
+    const primaryNodes = clusteredNodes;
 
     // Build visible bridge edges
     const visibleEdges = this.buildVisibleEdges(edges, primaryNodes);

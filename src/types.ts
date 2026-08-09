@@ -105,6 +105,8 @@ export const CLUSTER_MUTED_PALETTE = [
   '#5E8FE8', // Bright Royal Blue
   '#EB6070', // Vivid Coral Red
   '#73B9B3', // Crisp Teal
+  '#9B51E0', // Amethyst Purple
+  '#F2C94C', // Bright Amber Gold
 ];
 
 export const DEFAULT_SETTINGS: SmartGraphSettings = {

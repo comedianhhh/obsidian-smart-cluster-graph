@@ -42,8 +42,12 @@ var CLUSTER_MUTED_PALETTE = [
   // Bright Royal Blue
   "#EB6070",
   // Vivid Coral Red
-  "#73B9B3"
+  "#73B9B3",
   // Crisp Teal
+  "#9B51E0",
+  // Amethyst Purple
+  "#F2C94C"
+  // Bright Amber Gold
 ];
 var DEFAULT_SETTINGS = {
   candidateLimit: 80,
@@ -11422,18 +11426,15 @@ var GraphDataEngine = class {
       });
     }
     const allVaultFiles = this.app.vault.getMarkdownFiles();
-    const shouldHideUnconnected = settings.hideUnconnectedNodes !== false;
-    if (!shouldHideUnconnected) {
-      allVaultFiles.forEach((file) => {
-        if (candidateMap.size < nodeLimit && !candidateMap.has(file.path)) {
-          candidateMap.set(file.path, {
-            path: file.path,
-            score: file.path === focusPath ? 1 : 0.5,
-            title: file.basename
-          });
-        }
-      });
-    }
+    allVaultFiles.forEach((file) => {
+      if (candidateMap.size < nodeLimit && !candidateMap.has(file.path)) {
+        candidateMap.set(file.path, {
+          path: file.path,
+          score: file.path === focusPath ? 1 : 0.1,
+          title: file.basename
+        });
+      }
+    });
     const candidateList = Array.from(candidateMap.values());
     candidateList.forEach((cand) => {
       const isFocus = cand.path === focusPath;
@@ -11538,40 +11539,121 @@ var GraphDataEngine = class {
         }
       }
     }
-    const finalNodes = shouldHideUnconnected ? nodes.filter((n2) => n2.isFocus || (nodeEdgeCounts.get(n2.path) || 0) > 0) : nodes;
-    return { nodes: finalNodes, edges };
+    return { nodes, edges };
   }
 };
 
 // src/engine/communityDetector.ts
 var CommunityDetector = class {
   /**
-   * Run folder-based and connectivity-based community detection.
-   * Limits max visible clusters to 5 and assigns unique sequential palette colors.
+   * Universal dynamic folder topic key (Zero hardcoding).
+   * Extracts the most specific parent directory for any note path.
    */
-  detectCommunities(nodes, edges, colorPalette, minimumClusterSize = 3) {
+  getDynamicFolderTopic(path, isFocus) {
+    const parts = path.split("/");
+    if (parts.length <= 1) {
+      return isFocus ? "Focus Topic" : "Root Notes";
+    }
+    const dirParts = parts.slice(0, parts.length - 1);
+    if (dirParts.length === 1) {
+      return dirParts[0];
+    }
+    return dirParts[dirParts.length - 1];
+  }
+  /**
+   * Universal Louvain Modularity Community Detection.
+   * Ensures ALL candidate nodes stay visible without being mistakenly dropped as orphans!
+   */
+  detectCommunities(nodes, edges, colorPalette, minimumClusterSize = 1) {
     if (nodes.length === 0) {
       return { nodes: [], clusters: /* @__PURE__ */ new Map() };
     }
-    const folderMap = /* @__PURE__ */ new Map();
-    nodes.forEach((node) => {
-      const parts = node.path.split("/");
-      const folderName = parts.length > 1 ? parts[0] : node.isFocus ? "Focus Topic" : "Uncategorized";
-      if (!folderMap.has(folderName)) {
-        folderMap.set(folderName, []);
-      }
-      folderMap.get(folderName).push(node);
+    const adj = /* @__PURE__ */ new Map();
+    let totalWeight = 0;
+    nodes.forEach((n2) => adj.set(n2.id, /* @__PURE__ */ new Map()));
+    edges.forEach((e2) => {
+      const s2 = typeof e2.source === "object" ? e2.source.id : e2.source;
+      const t3 = typeof e2.target === "object" ? e2.target.id : e2.target;
+      if (!adj.has(s2) || !adj.has(t3) || s2 === t3)
+        return;
+      const weight = e2.weight || (e2.type === "semantic" ? 0.8 : 0.5);
+      const mapS = adj.get(s2);
+      mapS.set(t3, (mapS.get(t3) || 0) + weight);
+      const mapT = adj.get(t3);
+      mapT.set(s2, (mapT.get(s2) || 0) + weight);
+      totalWeight += weight;
     });
-    const sortedFolders = Array.from(folderMap.entries()).sort(([f1, n1], [f2, n2]) => {
+    const nodeCommunity = /* @__PURE__ */ new Map();
+    nodes.forEach((n2) => {
+      nodeCommunity.set(n2.id, this.getDynamicFolderTopic(n2.path, n2.isFocus));
+    });
+    if (totalWeight > 0) {
+      const m22 = 2 * totalWeight;
+      const k2 = /* @__PURE__ */ new Map();
+      nodes.forEach((n2) => {
+        let sum2 = 0;
+        adj.get(n2.id)?.forEach((w2) => sum2 += w2);
+        k2.set(n2.id, sum2);
+      });
+      const sigmaTot = /* @__PURE__ */ new Map();
+      nodeCommunity.forEach((comm, nodeId) => {
+        const degree = k2.get(nodeId) || 0;
+        sigmaTot.set(comm, (sigmaTot.get(comm) || 0) + degree);
+      });
+      const maxPasses = 10;
+      for (let pass = 0; pass < maxPasses; pass++) {
+        let moved = false;
+        nodes.forEach((node) => {
+          if (node.isFocus)
+            return;
+          const nodeId = node.id;
+          const currentComm = nodeCommunity.get(nodeId);
+          const ki = k2.get(nodeId) || 0;
+          const neighborComms = /* @__PURE__ */ new Map();
+          adj.get(nodeId)?.forEach((weight, neighborId) => {
+            const targetComm = nodeCommunity.get(neighborId);
+            neighborComms.set(targetComm, (neighborComms.get(targetComm) || 0) + weight);
+          });
+          let bestComm = currentComm;
+          let bestDeltaQ = 0;
+          neighborComms.forEach((kiIn, candidateComm) => {
+            if (candidateComm === currentComm)
+              return;
+            const st = sigmaTot.get(candidateComm) || 0;
+            const deltaQ = kiIn / m22 - st * ki / (m22 * m22);
+            if (deltaQ > bestDeltaQ) {
+              bestDeltaQ = deltaQ;
+              bestComm = candidateComm;
+            }
+          });
+          if (bestComm !== currentComm && bestDeltaQ > 1e-3) {
+            sigmaTot.set(currentComm, (sigmaTot.get(currentComm) || 0) - ki);
+            nodeCommunity.set(nodeId, bestComm);
+            sigmaTot.set(bestComm, (sigmaTot.get(bestComm) || 0) + ki);
+            moved = true;
+          }
+        });
+        if (!moved)
+          break;
+      }
+    }
+    const communityNodesMap = /* @__PURE__ */ new Map();
+    nodes.forEach((node) => {
+      const commKey = nodeCommunity.get(node.id) || "Uncategorized";
+      if (!communityNodesMap.has(commKey)) {
+        communityNodesMap.set(commKey, []);
+      }
+      communityNodesMap.get(commKey).push(node);
+    });
+    const sortedCommunities = Array.from(communityNodesMap.entries()).sort(([c1, n1], [c22, n2]) => {
       const hasFocus1 = n1.some((n3) => n3.isFocus);
       const hasFocus2 = n2.some((n3) => n3.isFocus);
       if (hasFocus1 !== hasFocus2)
         return hasFocus1 ? -1 : 1;
       return n2.length - n1.length;
     });
-    const primaryFolders = sortedFolders.slice(0, 5);
     const clusters = /* @__PURE__ */ new Map();
-    primaryFolders.forEach(([folderName, cNodes], folderIndex) => {
+    sortedCommunities.forEach(([commKey, cNodes], folderIndex) => {
       const color2 = colorPalette[folderIndex % colorPalette.length];
       const internalEdges = edges.filter((e2) => {
         const s2 = typeof e2.source === "object" ? e2.source.id : e2.source;
@@ -11590,67 +11672,28 @@ var CommunityDetector = class {
           representativeNode = node;
         }
       });
-      const connectedClusterNodes = [];
       cNodes.forEach((node) => {
-        const degreeInCluster = internalEdges.filter(
-          (e2) => (typeof e2.source === "object" ? e2.source.id : e2.source) === node.id || (typeof e2.target === "object" ? e2.target.id : e2.target) === node.id
-        ).length;
-        const isIsolatedInFolder = degreeInCluster === 0 && !node.isFocus && cNodes.length > 1;
-        if (isIsolatedInFolder) {
-          const isolatedClusterId = `isolated-${node.id}`;
-          node.clusterId = isolatedClusterId;
-          node.cluster = isolatedClusterId;
-          node.clusterColor = color2;
-          node.color = color2;
-          node.isRepresentative = false;
-          node.type = "note";
-          node.size = 3.5;
-          node.isOrphan = false;
-          clusters.set(isolatedClusterId, {
-            id: isolatedClusterId,
-            name: node.title,
-            color: color2,
-            nodes: [node],
-            representativeId: node.id
-          });
+        node.clusterId = commKey;
+        node.cluster = commKey;
+        node.clusterColor = color2;
+        node.color = color2;
+        node.isRepresentative = node.id === representativeNode.id && !node.isFocus;
+        node.type = node.isFocus || node.isRepresentative ? "cluster-center" : "note";
+        if (node.isFocus || node.isRepresentative) {
+          node.size = 8;
         } else {
-          node.clusterId = folderName;
-          node.cluster = folderName;
-          node.clusterColor = color2;
-          node.color = color2;
-          node.isRepresentative = node.id === representativeNode.id && !node.isFocus;
-          node.type = node.isFocus || node.isRepresentative ? "cluster-center" : "note";
-          if (node.isFocus || node.isRepresentative) {
-            node.size = 8;
-            node.isOrphan = false;
-          } else if (cNodes.length < minimumClusterSize && !node.isFocus) {
-            node.isOrphan = true;
-            node.size = 2.5;
-            node.opacity = 0.25;
-          } else {
-            node.size = 4.5;
-            node.isOrphan = false;
-          }
-          connectedClusterNodes.push(node);
+          node.size = 4.5;
         }
+        node.isOrphan = false;
+        node.opacity = 1;
       });
-      if (connectedClusterNodes.length > 0) {
-        clusters.set(folderName, {
-          id: folderName,
-          name: representativeNode ? representativeNode.title : folderName,
-          color: color2,
-          nodes: connectedClusterNodes,
-          representativeId: representativeNode ? representativeNode.id : void 0
-        });
-      }
-    });
-    const primaryFolderNames = new Set(primaryFolders.map(([f2]) => f2));
-    nodes.forEach((node) => {
-      if (!node.clusterId || !primaryFolderNames.has(node.clusterId) && !node.clusterId.startsWith("isolated-")) {
-        node.isOrphan = true;
-        node.size = 2.5;
-        node.opacity = 0.25;
-      }
+      clusters.set(commKey, {
+        id: commKey,
+        name: commKey,
+        color: color2,
+        nodes: cNodes,
+        representativeId: representativeNode ? representativeNode.id : void 0
+      });
     });
     return { nodes, clusters };
   }
@@ -12255,7 +12298,7 @@ var SmartGraphView = class extends import_obsidian2.ItemView {
     const anchors = /* @__PURE__ */ new Map();
     const centerX = 0;
     const centerY = 0;
-    const radius = 220;
+    const radius = 160;
     let focusClusterId = clusterIds[0];
     this.currentClusters.forEach((c3, id2) => {
       if (c3.nodes.some((n2) => n2.isFocus))
@@ -12277,30 +12320,30 @@ var SmartGraphView = class extends import_obsidian2.ItemView {
     });
     this.graphInstance.d3Force(
       "clusterX",
-      x_default4((node) => anchors.get(node.clusterId)?.x ?? 0).strength(0.22)
+      x_default4((node) => anchors.get(node.clusterId)?.x ?? 0).strength(0.38)
     );
     this.graphInstance.d3Force(
       "clusterY",
-      y_default3((node) => anchors.get(node.clusterId)?.y ?? 0).strength(0.22)
+      y_default3((node) => anchors.get(node.clusterId)?.y ?? 0).strength(0.38)
     );
-    this.graphInstance.d3Force("centerGravityX", x_default4(0).strength(0.08));
-    this.graphInstance.d3Force("centerGravityY", y_default3(0).strength(0.08));
+    this.graphInstance.d3Force("centerGravityX", x_default4(0).strength(0.12));
+    this.graphInstance.d3Force("centerGravityY", y_default3(0).strength(0.12));
     this.graphInstance.d3Force(
       "charge",
-      manyBody_default2().strength((node) => node.clusterId.startsWith("isolated-") ? -220 : node.isRepresentative || node.isFocus ? -120 : -80)
+      manyBody_default2().strength((node) => node.clusterId.startsWith("isolated-") ? -45 : node.isRepresentative || node.isFocus ? -35 : -25)
     );
     this.graphInstance.d3Force(
       "collision",
-      collide_default().radius((node) => node.isRepresentative || node.isFocus ? 28 : 20).strength(0.9)
+      collide_default().radius((node) => node.isRepresentative || node.isFocus ? 14 : 10).strength(0.85)
     );
     this.graphInstance.d3Force(
       "link",
-      link_default2().distance((edge) => edge.type === "semantic" ? 120 : 60).strength((edge) => {
+      link_default2().distance((edge) => edge.type === "semantic" ? 55 : 35).strength((edge) => {
         const s2 = typeof edge.source === "object" ? edge.source : this.currentNodes.find((n2) => n2.id === edge.source);
-        const t3 = typeof edge.target === "object" ? edge.target : this.currentNodes.find((n2) => n2.id === edge.target);
-        if (s2 && t3 && s2.clusterId === t3.clusterId)
-          return 0.35;
-        return 0.06;
+        const t3 = typeof edge.target === "object" ? edge.target.id : edge.target.id;
+        if (s2 && t3 && s2.clusterId === this.currentNodes.find((n2) => n2.id === t3)?.clusterId)
+          return 0.45;
+        return 0.08;
       })
     );
   }
@@ -12316,7 +12359,7 @@ var SmartGraphView = class extends import_obsidian2.ItemView {
       this.plugin.settings.clusterColors,
       this.plugin.settings.minimumClusterSize
     );
-    const primaryNodes = clusteredNodes.filter((n2) => !n2.isOrphan);
+    const primaryNodes = clusteredNodes;
     const visibleEdges = this.buildVisibleEdges(edges, primaryNodes);
     if (activeFile) {
       const activeNode = primaryNodes.find((n2) => n2.path === activeFile.path);
