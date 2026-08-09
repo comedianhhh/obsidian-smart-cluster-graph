@@ -12340,8 +12340,9 @@ var SmartGraphView = class extends import_obsidian2.ItemView {
       "link",
       link_default2().distance((edge) => edge.type === "semantic" ? 55 : 35).strength((edge) => {
         const s2 = typeof edge.source === "object" ? edge.source : this.currentNodes.find((n2) => n2.id === edge.source);
-        const t3 = typeof edge.target === "object" ? edge.target.id : edge.target.id;
-        if (s2 && t3 && s2.clusterId === this.currentNodes.find((n2) => n2.id === t3)?.clusterId)
+        const targetId = typeof edge.target === "object" ? edge.target.id : edge.target;
+        const t3 = this.currentNodes.find((n2) => n2.id === targetId);
+        if (s2 && t3 && s2.clusterId === t3.clusterId)
           return 0.45;
         return 0.08;
       })

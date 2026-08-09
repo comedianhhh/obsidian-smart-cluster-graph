@@ -720,8 +720,9 @@ export class SmartGraphView extends ItemView {
         .distance((edge: GraphEdge) => (edge.type === 'semantic' ? 55 : 35))
         .strength((edge: GraphEdge) => {
           const s = typeof edge.source === 'object' ? edge.source : this.currentNodes.find((n) => n.id === edge.source);
-          const t = typeof edge.target === 'object' ? edge.target.id : (edge.target as any).id;
-          if (s && t && s.clusterId === (this.currentNodes.find(n => n.id === t)?.clusterId)) return 0.45;
+          const targetId = typeof edge.target === 'object' ? edge.target.id : edge.target;
+          const t = this.currentNodes.find((n) => n.id === targetId);
+          if (s && t && s.clusterId === t.clusterId) return 0.45;
           return 0.08;
         })
     );
