@@ -11739,8 +11739,7 @@ function hull_default(points) {
 // src/views/hullRenderer.ts
 var HullRenderer = class {
   /**
-   * Render tight soft polygon envelopes per cluster on Canvas 2D context.
-   * Guarantees all nodes and selection rings are 100% enclosed inside the hull boundary.
+   * Render organic bioluminescent cell membranes per cluster on Canvas 2D context.
    */
   drawHulls(ctx, clusters, selectedNodeId = null, globalOpacity = 0.035, padding = 18) {
     clusters.forEach((cluster) => {
@@ -11750,34 +11749,55 @@ var HullRenderer = class {
       if (nodes.length === 0)
         return;
       const containsSelected = selectedNodeId ? nodes.some((n2) => n2.id === selectedNodeId) : false;
-      const fillOpacity = containsSelected ? 0.05 : globalOpacity;
-      const strokeOpacity = containsSelected ? 0.18 : Math.min(globalOpacity * 3.7, 0.13);
-      const fillColor = tinycolor(cluster.color).setAlpha(fillOpacity).toRgbString();
-      const strokeColor = tinycolor(cluster.color).setAlpha(strokeOpacity).toRgbString();
+      const baseColor = tinycolor(cluster.color);
+      const fillOpacity = containsSelected ? 0.08 : Math.max(globalOpacity, 0.04);
+      const membraneAlpha = containsSelected ? 0.45 : 0.25;
+      const glowAlpha = containsSelected ? 0.22 : 0.12;
+      const expansionPadding = 24;
       ctx.save();
-      ctx.fillStyle = fillColor;
-      ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = 1.2;
-      const expansionPadding = 22;
       if (nodes.length === 1) {
         const n2 = nodes[0];
-        const radius = Math.max((n2.size || 4.5) + expansionPadding, 22);
+        const cx = n2.x;
+        const cy = n2.y;
+        const radius = Math.max((n2.size || 4.5) + expansionPadding, 24);
+        const radGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, radius);
+        radGrad.addColorStop(0, baseColor.clone().setAlpha(fillOpacity * 0.3).toRgbString());
+        radGrad.addColorStop(0.7, baseColor.clone().setAlpha(fillOpacity).toRgbString());
+        radGrad.addColorStop(1, baseColor.clone().setAlpha(fillOpacity * 1.5).toRgbString());
         ctx.beginPath();
-        ctx.arc(n2.x, n2.y, radius, 0, 2 * Math.PI, false);
-        ctx.closePath();
+        ctx.arc(cx, cy, radius, 0, 2 * Math.PI, false);
+        ctx.fillStyle = radGrad;
         ctx.fill();
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = baseColor.clone().setAlpha(glowAlpha).toRgbString();
+        ctx.stroke();
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = baseColor.clone().setAlpha(membraneAlpha).toRgbString();
         ctx.stroke();
       } else if (nodes.length === 2) {
         const [n1, n2] = nodes;
         const dx = n2.x - n1.x;
         const dy = n2.y - n1.y;
         const angle = Math.atan2(dy, dx);
-        const radius = Math.max(Math.max(n1.size || 4.5, n2.size || 4.5) + 14, 20);
+        const radius = Math.max(Math.max(n1.size || 4.5, n2.size || 4.5) + 16, 22);
+        const midX = (n1.x + n2.x) / 2;
+        const midY = (n1.y + n2.y) / 2;
+        const dist = Math.sqrt(dx * dx + dy * dy) / 2 + radius;
+        const radGrad = ctx.createRadialGradient(midX, midY, 4, midX, midY, dist);
+        radGrad.addColorStop(0, baseColor.clone().setAlpha(fillOpacity * 0.2).toRgbString());
+        radGrad.addColorStop(0.8, baseColor.clone().setAlpha(fillOpacity * 1.2).toRgbString());
+        radGrad.addColorStop(1, baseColor.clone().setAlpha(fillOpacity * 1.6).toRgbString());
         ctx.beginPath();
         ctx.arc(n1.x, n1.y, radius, angle + Math.PI / 2, angle - Math.PI / 2);
         ctx.arc(n2.x, n2.y, radius, angle - Math.PI / 2, angle + Math.PI / 2);
         ctx.closePath();
+        ctx.fillStyle = radGrad;
         ctx.fill();
+        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = baseColor.clone().setAlpha(glowAlpha).toRgbString();
+        ctx.stroke();
+        ctx.lineWidth = 1.3;
+        ctx.strokeStyle = baseColor.clone().setAlpha(membraneAlpha).toRgbString();
         ctx.stroke();
       } else {
         const points = nodes.map((n2) => [n2.x, n2.y]);
@@ -11793,6 +11813,23 @@ var HullRenderer = class {
               y5 + dy / dist * expansionPadding
             ];
           });
+          let maxDist = 10;
+          expandedPoints.forEach(([x5, y5]) => {
+            const d2 = Math.hypot(x5 - centroid[0], y5 - centroid[1]);
+            if (d2 > maxDist)
+              maxDist = d2;
+          });
+          const radGrad = ctx.createRadialGradient(
+            centroid[0],
+            centroid[1],
+            4,
+            centroid[0],
+            centroid[1],
+            maxDist
+          );
+          radGrad.addColorStop(0, baseColor.clone().setAlpha(fillOpacity * 0.25).toRgbString());
+          radGrad.addColorStop(0.75, baseColor.clone().setAlpha(fillOpacity * 1.1).toRgbString());
+          radGrad.addColorStop(1, baseColor.clone().setAlpha(fillOpacity * 1.8).toRgbString());
           const len = expandedPoints.length;
           const last = expandedPoints[len - 1];
           const first = expandedPoints[0];
@@ -11806,7 +11843,13 @@ var HullRenderer = class {
             ctx.quadraticCurveTo(p1[0], p1[1], midX, midY);
           }
           ctx.closePath();
+          ctx.fillStyle = radGrad;
           ctx.fill();
+          ctx.lineWidth = 5;
+          ctx.strokeStyle = baseColor.clone().setAlpha(glowAlpha).toRgbString();
+          ctx.stroke();
+          ctx.lineWidth = 1.3;
+          ctx.strokeStyle = baseColor.clone().setAlpha(membraneAlpha).toRgbString();
           ctx.stroke();
         }
       }
@@ -11829,6 +11872,8 @@ var import_obsidian = require("obsidian");
 function showNodeContextMenu(event, node, app, callbacks) {
   event.preventDefault();
   const menu = new import_obsidian.Menu();
+  if (menu.dom)
+    menu.dom.addClass("smart-graph-context-menu");
   menu.addItem((item) => {
     item.setTitle("Open note").setIcon("document").onClick(() => callbacks.onOpenNote(node, false));
   });
@@ -12032,10 +12077,16 @@ var SmartGraphView = class extends import_obsidian2.ItemView {
       return;
     const forceGraphConstructor = forceGraph;
     const createGraph = forceGraphConstructor();
-    this.graphInstance = createGraph(this.canvasWrapper).backgroundColor("#0f1115").nodeId("id").nodeVal((node) => node.size || 4.5).nodeColor((node) => node.clusterColor || node.color || "#55B476").linkSource("source").linkTarget("target").onNodeHover((node) => {
+    this.graphInstance = createGraph(this.canvasWrapper).backgroundColor("rgba(0,0,0,0)").nodeId("id").nodeVal((node) => node.size || 4.5).nodeColor((node) => node.clusterColor || node.color || "#55B476").linkSource("source").linkTarget("target").onNodeHover((node) => {
       this.hoverNode = node || null;
+      if (this.graphInstance && typeof this.graphInstance.resumeAnimation === "function") {
+        this.graphInstance.resumeAnimation();
+      }
     }).onEngineStop(() => {
       this.applyUserZoomAndCentering();
+      if (this.graphInstance && typeof this.graphInstance.resumeAnimation === "function") {
+        this.graphInstance.resumeAnimation();
+      }
     }).enablePanInteraction(true).enableZoomInteraction(false).linkCanvasObject((link, ctx) => {
       const sId = typeof link.source === "object" ? link.source.id : link.source;
       const tId = typeof link.target === "object" ? link.target.id : link.target;
@@ -12085,22 +12136,39 @@ var SmartGraphView = class extends import_obsidian2.ItemView {
       });
       const isHovered = this.hoverNode && (sNode.id === this.hoverNode.id || tNode.id === this.hoverNode.id);
       ctx.save();
-      ctx.lineWidth = isHovered ? 1.8 : 1.2;
-      ctx.strokeStyle = isHovered ? "rgba(235, 238, 244, 0.65)" : "rgba(205, 210, 220, 0.16)";
+      ctx.lineWidth = isHovered ? 2.2 : 1.4;
+      ctx.strokeStyle = isHovered ? "rgba(235, 238, 244, 0.75)" : "rgba(205, 210, 220, 0.22)";
       ctx.beginPath();
       ctx.moveTo(x1, y1);
+      let ctrlX = (x1 + x22) / 2;
+      let ctrlY = (y1 + y22) / 2;
       if (maxDeflection > 0) {
-        const midX = (x1 + x22) / 2;
-        const midY = (y1 + y22) / 2;
         const nx = -uy * deflectionSign;
         const ny = ux * deflectionSign;
-        const ctrlX = midX + nx * maxDeflection;
-        const ctrlY = midY + ny * maxDeflection;
+        ctrlX += nx * maxDeflection;
+        ctrlY += ny * maxDeflection;
         ctx.quadraticCurveTo(ctrlX, ctrlY, x22, y22);
       } else {
         ctx.lineTo(x22, y22);
       }
       ctx.stroke();
+      const sIdStr = String(sNode?.id || "");
+      const now4 = Date.now() / 1200;
+      const progress = (now4 % 1 + sIdStr.length % 5 * 0.2) % 1;
+      let px, py;
+      if (maxDeflection > 0) {
+        const t3 = progress;
+        const invT = 1 - t3;
+        px = invT * invT * x1 + 2 * invT * t3 * ctrlX + t3 * t3 * x22;
+        py = invT * invT * y1 + 2 * invT * t3 * ctrlY + t3 * t3 * y22;
+      } else {
+        px = x1 + (x22 - x1) * progress;
+        py = y1 + (y22 - y1) * progress;
+      }
+      ctx.beginPath();
+      ctx.arc(px, py, isHovered ? 2.2 : 1.5, 0, 2 * Math.PI);
+      ctx.fillStyle = isHovered ? "#ffffff" : sNode.clusterColor || sNode.color || "rgba(255,255,255,0.7)";
+      ctx.fill();
       ctx.restore();
     }).onRenderFramePre((ctx) => {
       if (this.currentClusters.size > 0) {
@@ -12135,15 +12203,30 @@ var SmartGraphView = class extends import_obsidian2.ItemView {
       }
       ctx.save();
       ctx.globalAlpha = opacity;
+      const nodeColor = node.clusterColor || node.color || "#55B476";
+      const auraRadius = radius * 2.2;
+      const auraGrad = ctx.createRadialGradient(x5, y5, radius * 0.3, x5, y5, auraRadius);
+      auraGrad.addColorStop(0, tinycolor(nodeColor).setAlpha(0.45).toRgbString());
+      auraGrad.addColorStop(0.55, tinycolor(nodeColor).setAlpha(0.15).toRgbString());
+      auraGrad.addColorStop(1, tinycolor(nodeColor).setAlpha(0).toRgbString());
+      ctx.beginPath();
+      ctx.arc(x5, y5, auraRadius, 0, 2 * Math.PI, false);
+      ctx.fillStyle = auraGrad;
+      ctx.fill();
       ctx.beginPath();
       ctx.arc(x5, y5, radius, 0, 2 * Math.PI, false);
-      ctx.fillStyle = node.clusterColor || node.color || "#55B476";
+      ctx.fillStyle = nodeColor;
       ctx.fill();
       if (this.selectedNode && this.selectedNode.id === node.id) {
         ctx.beginPath();
-        ctx.arc(x5, y5, radius + 1.2, 0, 2 * Math.PI, false);
-        ctx.strokeStyle = "rgba(245, 247, 250, 0.95)";
-        ctx.lineWidth = 1.4;
+        ctx.arc(x5, y5, radius + 1.8, 0, 2 * Math.PI, false);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x5, y5, radius + 4.5, 0, 2 * Math.PI, false);
+        ctx.strokeStyle = tinycolor(nodeColor).setAlpha(0.5).toRgbString();
+        ctx.lineWidth = 1;
         ctx.stroke();
       }
       const isSelected = this.selectedNode && this.selectedNode.id === node.id;

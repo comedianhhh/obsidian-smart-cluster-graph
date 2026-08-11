@@ -41,8 +41,23 @@ const context = await esbuild.context({
 	outfile: "main.js",
 });
 
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+const vaultPluginDir = "C:\\Users\\Alan\\Documents\\GameLife\\.obsidian\\plugins\\smart-cluster-graph";
+
+function syncToVault() {
+	if (existsSync(vaultPluginDir)) {
+		copyFileSync("main.js", join(vaultPluginDir, "main.js"));
+		copyFileSync("styles.css", join(vaultPluginDir, "styles.css"));
+		copyFileSync("manifest.json", join(vaultPluginDir, "manifest.json"));
+		console.log("Synced build artifacts to Obsidian vault!");
+	}
+}
+
 if (prod) {
 	await context.rebuild();
+	syncToVault();
 	process.exit(0);
 } else {
 	await context.watch();

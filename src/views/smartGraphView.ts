@@ -8,6 +8,7 @@ import { GraphDataEngine } from '../engine/graphDataEngine';
 import { CommunityDetector } from '../engine/communityDetector';
 import { HullRenderer } from './hullRenderer';
 import { showNodeContextMenu } from './contextMenu';
+import tinycolor from 'tinycolor2';
 
 export const SMART_GRAPH_VIEW_TYPE = 'smart-cluster-graph-view';
 
@@ -271,7 +272,7 @@ export class SmartGraphView extends ItemView {
     const forceGraphConstructor = ForceGraph as unknown as () => (element: HTMLElement) => ForceGraphInstance;
     const createGraph = forceGraphConstructor();
     this.graphInstance = createGraph(this.canvasWrapper)
-      .backgroundColor('#0f1115')
+      .backgroundColor('rgba(0,0,0,0)')
       .nodeId('id')
       .nodeVal((node: GraphNode) => node.size || 4.5)
       .nodeColor((node: GraphNode) => node.clusterColor || node.color || '#55B476')
@@ -279,11 +280,17 @@ export class SmartGraphView extends ItemView {
       .linkTarget('target')
       .onNodeHover((node: GraphNode | null) => {
         this.hoverNode = node || null;
+        if (this.graphInstance && typeof this.graphInstance.resumeAnimation === 'function') {
+          this.graphInstance.resumeAnimation();
+        }
       })
 
-      // Lock user-configured initial zoom when D3 force simulation settles
+      // Lock user-configured initial zoom when D3 force simulation settles and keep particle loop active
       .onEngineStop(() => {
         this.applyUserZoomAndCentering();
+        if (this.graphInstance && typeof this.graphInstance.resumeAnimation === 'function') {
+          this.graphInstance.resumeAnimation();
+        }
       })
 
       // Enable left-click canvas panning
@@ -351,29 +358,48 @@ export class SmartGraphView extends ItemView {
 
         const isHovered = this.hoverNode && (sNode.id === this.hoverNode.id || tNode.id === this.hoverNode.id);
         ctx.save();
-        ctx.lineWidth = isHovered ? 1.8 : 1.2;
-        ctx.strokeStyle = isHovered ? 'rgba(235, 238, 244, 0.65)' : 'rgba(205, 210, 220, 0.16)';
+        ctx.lineWidth = isHovered ? 2.2 : 1.4;
+        ctx.strokeStyle = isHovered ? 'rgba(235, 238, 244, 0.75)' : 'rgba(205, 210, 220, 0.22)';
 
         ctx.beginPath();
         ctx.moveTo(x1, y1);
 
+        let ctrlX = (x1 + x2) / 2;
+        let ctrlY = (y1 + y2) / 2;
+
         if (maxDeflection > 0) {
-          // Curve smoothly around intermediate cluster hull
-          const midX = (x1 + x2) / 2;
-          const midY = (y1 + y2) / 2;
           const nx = -uy * deflectionSign;
           const ny = ux * deflectionSign;
-
-          const ctrlX = midX + nx * maxDeflection;
-          const ctrlY = midY + ny * maxDeflection;
-
+          ctrlX += nx * maxDeflection;
+          ctrlY += ny * maxDeflection;
           ctx.quadraticCurveTo(ctrlX, ctrlY, x2, y2);
         } else {
-          // Clear path -> straight line
           ctx.lineTo(x2, y2);
         }
 
         ctx.stroke();
+
+        // Bio-channel Energy Pulse Particle
+        const sIdStr = String(sNode?.id || '');
+        const now = Date.now() / 1200;
+        const progress = (now % 1 + (sIdStr.length % 5) * 0.2) % 1;
+        let px: number, py: number;
+
+        if (maxDeflection > 0) {
+          const t = progress;
+          const invT = 1 - t;
+          px = invT * invT * x1 + 2 * invT * t * ctrlX + t * t * x2;
+          py = invT * invT * y1 + 2 * invT * t * ctrlY + t * t * y2;
+        } else {
+          px = x1 + (x2 - x1) * progress;
+          py = y1 + (y2 - y1) * progress;
+        }
+
+        ctx.beginPath();
+        ctx.arc(px, py, isHovered ? 2.2 : 1.5, 0, 2 * Math.PI);
+        ctx.fillStyle = isHovered ? '#ffffff' : (sNode.clusterColor || sNode.color || 'rgba(255,255,255,0.7)');
+        ctx.fill();
+
         ctx.restore();
       })
 
@@ -421,18 +447,38 @@ export class SmartGraphView extends ItemView {
         ctx.save();
         ctx.globalAlpha = opacity;
 
-        // 1. Node Circle (Permanent cluster color)
+        // 1. Smooth Radial Gradient Cytoplasm Aura (Halo fading seamlessly to 0)
+        const nodeColor = node.clusterColor || node.color || '#55B476';
+        const auraRadius = radius * 2.2;
+
+        const auraGrad = ctx.createRadialGradient(x, y, radius * 0.3, x, y, auraRadius);
+        auraGrad.addColorStop(0, tinycolor(nodeColor).setAlpha(0.45).toRgbString());
+        auraGrad.addColorStop(0.55, tinycolor(nodeColor).setAlpha(0.15).toRgbString());
+        auraGrad.addColorStop(1, tinycolor(nodeColor).setAlpha(0).toRgbString());
+
         ctx.beginPath();
-        ctx.arc(x, y, radius, 0, 2 * Math.PI, false);
-        ctx.fillStyle = node.clusterColor || node.color || '#55B476';
+        ctx.arc(x, y, auraRadius, 0, 2 * Math.PI, false);
+        ctx.fillStyle = auraGrad;
         ctx.fill();
 
-        // 2. Selected Ring (Tight crisp white ring around node circle - NO center shift!)
+        // 2. Dense Inner Cell Nucleus Core
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, 2 * Math.PI, false);
+        ctx.fillStyle = nodeColor;
+        ctx.fill();
+
+        // 3. Selected Active Bioluminescent Ring
         if (this.selectedNode && this.selectedNode.id === node.id) {
           ctx.beginPath();
-          ctx.arc(x, y, radius + 1.2, 0, 2 * Math.PI, false);
-          ctx.strokeStyle = 'rgba(245, 247, 250, 0.95)';
-          ctx.lineWidth = 1.4;
+          ctx.arc(x, y, radius + 1.8, 0, 2 * Math.PI, false);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(x, y, radius + 4.5, 0, 2 * Math.PI, false);
+          ctx.strokeStyle = tinycolor(nodeColor).setAlpha(0.5).toRgbString();
+          ctx.lineWidth = 1.0;
           ctx.stroke();
         }
 
