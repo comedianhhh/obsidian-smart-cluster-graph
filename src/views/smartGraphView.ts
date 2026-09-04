@@ -68,6 +68,9 @@ export class SmartGraphView extends ItemView {
   private currentEdges: GraphEdge[] = [];
   private currentClusters: Map<string, ClusterGroup> = new Map();
 
+  /** Label boxes already painted this frame, used for collision avoidance. */
+  private labelRects: { x: number; y: number; w: number; h: number }[] = [];
+
   constructor(leaf: WorkspaceLeaf, plugin: SmartGraphPlugin) {
     super(leaf);
     this.plugin = plugin;
@@ -307,7 +310,28 @@ export class SmartGraphView extends ItemView {
         const tNode = typeof link.target === 'object' ? link.target : this.currentNodes.find((n) => n.id === tId);
 
         if (!sNode || !tNode || sNode.isHidden || tNode.isHidden) return;
-        if (sNode.clusterId === tNode.clusterId) return; // Hide internal edges completely
+
+        // Intra-cluster edges: thin, dimmed and straight. They reveal the
+        // structure inside a hull without competing with the cross-cluster
+        // bridges, and they skip the deflection/particle work entirely.
+        if (sNode.clusterId === tNode.clusterId) {
+          const isHoveredInternal =
+            this.hoverNode && (sNode.id === this.hoverNode.id || tNode.id === this.hoverNode.id);
+
+          ctx.save();
+          ctx.lineWidth = isHoveredInternal ? 1.4 : 0.7;
+          ctx.strokeStyle = tinycolor(sNode.clusterColor || sNode.color || '#8892a0')
+            .setAlpha(isHoveredInternal ? 0.55 : 0.18)
+            .toRgbString();
+          if (link.dashed) ctx.setLineDash([2, 3]);
+
+          ctx.beginPath();
+          ctx.moveTo(sNode.x || 0, sNode.y || 0);
+          ctx.lineTo(tNode.x || 0, tNode.y || 0);
+          ctx.stroke();
+          ctx.restore();
+          return;
+        }
 
         const x1 = sNode.x || 0;
         const y1 = sNode.y || 0;
@@ -405,13 +429,16 @@ export class SmartGraphView extends ItemView {
 
       // Convex Cluster Hulls
       .onRenderFramePre((ctx: CanvasRenderingContext2D) => {
+        // Labels are claimed per frame, so the reservation list starts empty.
+        this.labelRects.length = 0;
+
         if (this.currentClusters.size > 0) {
           this.hullRenderer.drawHulls(
             ctx,
             this.currentClusters,
             this.selectedNode?.id || null,
             this.plugin.settings.hullOpacity,
-            18
+            this.plugin.settings.hullPadding
           );
         }
       })
@@ -488,10 +515,11 @@ export class SmartGraphView extends ItemView {
         const showCenterBadge = node.isFocus || node.isRepresentative;
         const showHoverLabel = (isSelected || isHovered) && !showCenterBadge;
 
-        if (showCenterBadge) {
-          this.drawCenterBadgeLabel(ctx, node, x, y, radius, globalScale);
-        } else if (showHoverLabel) {
-          this.drawFormattedLabel(ctx, node, x, y, radius, globalScale);
+        if (showHoverLabel) {
+          // Explicitly requested by the user's pointer, so it always wins.
+          this.drawLabelBadge(ctx, node, x, y, radius, globalScale, false, true);
+        } else if (showCenterBadge) {
+          this.drawLabelBadge(ctx, node, x, y, radius, globalScale, true, false);
         }
 
         ctx.restore();
@@ -536,6 +564,8 @@ export class SmartGraphView extends ItemView {
         (e: WheelEvent) => {
           e.preventDefault();
           e.stopPropagation();
+          // The listener outlives onClose, which nulls the instance.
+          if (!this.graphInstance) return;
           const currentZoom = this.graphInstance.zoom();
           const zoomFactor = e.deltaY < 0 ? 1.12 : 0.88;
           const targetZoom = Math.max(0.3, Math.min(6.0, currentZoom * zoomFactor));
@@ -554,73 +584,91 @@ export class SmartGraphView extends ItemView {
   }
 
   /**
-   * P2 Style: Badge centered directly below representative node (labelY = y + radius + 5)
+   * Shorten a title until it fits `maxWidth`, appending an ellipsis. Assumes the
+   * caller has already set ctx.font.
    */
-  private drawCenterBadgeLabel(
-    ctx: CanvasRenderingContext2D,
-    node: GraphNode,
-    x: number,
-    y: number,
-    radius: number,
-    globalScale: number
-  ): void {
-    const fontSize = Math.max(8.5 / globalScale, 2.8);
-    ctx.font = `600 ${fontSize}px Sans-Serif`;
+  private truncateToWidth(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+    if (ctx.measureText(text).width <= maxWidth) return text;
 
-    const text = node.title;
-    const textWidth = ctx.measureText(text).width;
-    const padX = 3.5 / globalScale;
-    const padY = 1.5 / globalScale;
-    const bgWidth = textWidth + padX * 2;
-    const bgHeight = fontSize + padY * 2;
+    let lo = 0;
+    let hi = text.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
 
-    // Centered directly below the representative node
-    const labelY = y + radius + padY + 3 / globalScale;
-    const rectX = x - bgWidth / 2;
-    const rectY = labelY;
-
-    ctx.fillStyle = 'rgba(8, 9, 11, 0.94)';
-    ctx.fillRect(rectX, rectY, bgWidth, bgHeight);
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-    ctx.lineWidth = 0.8 / globalScale;
-    ctx.strokeRect(rectX, rectY, bgWidth, bgHeight);
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(245, 246, 248, 0.98)';
-    ctx.fillText(text, x, labelY + bgHeight / 2);
+    return lo <= 0 ? '…' : `${text.slice(0, lo)}…`;
   }
 
-  private drawFormattedLabel(
+  /**
+   * Reserve a label box for this frame. Returns false when it would overlap a
+   * label already painted, so the caller can drop it instead of stacking text.
+   */
+  private claimLabelSlot(rect: { x: number; y: number; w: number; h: number }): boolean {
+    for (const other of this.labelRects) {
+      if (
+        rect.x < other.x + other.w &&
+        other.x < rect.x + rect.w &&
+        rect.y < other.y + other.h &&
+        other.y < rect.y + rect.h
+      ) {
+        return false;
+      }
+    }
+    this.labelRects.push(rect);
+    return true;
+  }
+
+  /**
+   * Badge centred directly below a representative node.
+   *
+   * `force` is used for hover/selection labels, which the user asked for
+   * explicitly and so always win their slot.
+   */
+  private drawLabelBadge(
     ctx: CanvasRenderingContext2D,
     node: GraphNode,
     x: number,
     y: number,
     radius: number,
-    globalScale: number
+    globalScale: number,
+    emphasised: boolean,
+    force: boolean
   ): void {
-    const fontSize = Math.max(8.5 / globalScale, 2.5);
-    ctx.font = `500 ${fontSize}px Sans-Serif`;
+    const fontSize = Math.max(8.5 / globalScale, emphasised ? 2.8 : 2.5);
+    ctx.font = `${emphasised ? 600 : 500} ${fontSize}px Sans-Serif`;
 
-    const rawTitle = node.title;
-    const textWidth = ctx.measureText(rawTitle).width;
+    const maxTextWidth = 130 / globalScale;
+    const text = this.truncateToWidth(ctx, node.title, maxTextWidth);
+
     const padX = 3.5 / globalScale;
     const padY = 1.5 / globalScale;
-    const bgWidth = textWidth + padX * 2;
+    const bgWidth = ctx.measureText(text).width + padX * 2;
     const bgHeight = fontSize + padY * 2;
 
     const labelY = y + radius + padY + 3 / globalScale;
+    const rectX = x - bgWidth / 2;
 
-    // Background rect
-    ctx.fillStyle = 'rgba(8, 9, 11, 0.90)';
-    ctx.fillRect(x - bgWidth / 2, labelY, bgWidth, bgHeight);
+    const claimed = this.claimLabelSlot({ x: rectX, y: labelY, w: bgWidth, h: bgHeight });
+    if (!claimed && !force) return;
 
-    // Text
+    ctx.fillStyle = emphasised ? 'rgba(8, 9, 11, 0.94)' : 'rgba(8, 9, 11, 0.90)';
+    ctx.fillRect(rectX, labelY, bgWidth, bgHeight);
+
+    if (emphasised) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+      ctx.lineWidth = 0.8 / globalScale;
+      ctx.strokeRect(rectX, labelY, bgWidth, bgHeight);
+    }
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(245, 246, 248, 0.96)';
-    ctx.fillText(rawTitle, x, labelY + bgHeight / 2);
+    ctx.fillStyle = emphasised ? 'rgba(245, 246, 248, 0.98)' : 'rgba(245, 246, 248, 0.96)';
+    ctx.fillText(text, x, labelY + bgHeight / 2);
   }
 
   private openNodeFile(node: GraphNode, newTab: boolean = false): void {
@@ -634,8 +682,9 @@ export class SmartGraphView extends ItemView {
   }
 
   /**
-   * Filter edges to display ONLY the strongest bridge per cluster pair (max 2 bridges per cluster).
-   * Completely excludes internal edges from visual rendering.
+   * Keep every intra-cluster edge (rendered dimmed, so a hull shows its own
+   * structure instead of a cloud of unconnected dots) plus the strongest bridge
+   * per cluster pair, capped at 2 bridges per cluster.
    */
   private buildVisibleEdges(
     edges: GraphEdge[],
@@ -644,8 +693,10 @@ export class SmartGraphView extends ItemView {
     const nodeClusterMap = new Map<string, string>();
     nodes.forEach((n) => nodeClusterMap.set(n.id, n.clusterId));
 
-    // 1. Find strongest edge per cluster pair
-    const strongestByClusterPair = new Map<string, GraphEdge>();
+    // 1. Split edges into intra-cluster (all kept) and cross-cluster candidates
+    const internalEdges: GraphEdge[] = [];
+    const bridgesByClusterPair = new Map<string, GraphEdge[]>();
+    const maxPerPair = Math.max(1, this.plugin.settings.maxCrossClusterEdgesPerPair);
 
     for (const edge of edges) {
       const sId = typeof edge.source === 'object' ? edge.source.id : edge.source;
@@ -656,44 +707,68 @@ export class SmartGraphView extends ItemView {
 
       if (!sourceCluster || !targetCluster) continue;
 
-      // Discard internal cluster edges completely
-      if (sourceCluster === targetCluster) continue;
-
-      const pairKey = [sourceCluster, targetCluster].sort().join('::');
-      const existing = strongestByClusterPair.get(pairKey);
-
-      if (!existing || (edge.weight || 0) > (existing.weight || 0)) {
-        strongestByClusterPair.set(pairKey, edge);
+      if (sourceCluster === targetCluster) {
+        edge.isPrimaryCrossCluster = false;
+        internalEdges.push(edge);
+        continue;
       }
+
+      // Keep the strongest `maxCrossClusterEdgesPerPair` bridges for this pair.
+      const pairKey = [sourceCluster, targetCluster].sort().join('::');
+      let pairBridges = bridgesByClusterPair.get(pairKey);
+      if (!pairBridges) {
+        pairBridges = [];
+        bridgesByClusterPair.set(pairKey, pairBridges);
+      }
+
+      pairBridges.push(edge);
+      pairBridges.sort((a, b) => (b.weight || 0) - (a.weight || 0));
+      if (pairBridges.length > maxPerPair) pairBridges.length = maxPerPair;
     }
 
-    // 2. Limit each cluster to max 2 neighbor bridges
-    const bridges = Array.from(strongestByClusterPair.values());
+    // 2. Limit each cluster to at most 2 NEIGHBOURING CLUSTERS. Counting
+    //    neighbours rather than edges keeps maxCrossClusterEdgesPerPair > 1
+    //    meaningful: extra bridges to an already-accepted pair come for free.
+    const bridges = Array.from(bridgesByClusterPair.values()).flat();
     bridges.sort((a, b) => (b.weight || 0) - (a.weight || 0));
 
-    const clusterDegreeMap = new Map<string, number>();
+    const clusterNeighbours = new Map<string, Set<string>>();
+    const acceptedPairs = new Set<string>();
     const filteredBridges: GraphEdge[] = [];
+
+    const neighboursOf = (cluster: string): Set<string> => {
+      let set = clusterNeighbours.get(cluster);
+      if (!set) {
+        set = new Set();
+        clusterNeighbours.set(cluster, set);
+      }
+      return set;
+    };
 
     for (const bridge of bridges) {
       const sId = typeof bridge.source === 'object' ? bridge.source.id : bridge.source;
       const tId = typeof bridge.target === 'object' ? bridge.target.id : bridge.target;
 
-
       const sCluster = nodeClusterMap.get(sId)!;
       const tCluster = nodeClusterMap.get(tId)!;
+      const pairKey = [sCluster, tCluster].sort().join('::');
 
-      const degS = clusterDegreeMap.get(sCluster) || 0;
-      const degT = clusterDegreeMap.get(tCluster) || 0;
+      const sNeighbours = neighboursOf(sCluster);
+      const tNeighbours = neighboursOf(tCluster);
 
-      if (degS < 2 && degT < 2) {
-        clusterDegreeMap.set(sCluster, degS + 1);
-        clusterDegreeMap.set(tCluster, degT + 1);
-        bridge.isPrimaryCrossCluster = true;
-        filteredBridges.push(bridge);
-      }
+      const alreadyAccepted = acceptedPairs.has(pairKey);
+      if (!alreadyAccepted && (sNeighbours.size >= 2 || tNeighbours.size >= 2)) continue;
+
+      sNeighbours.add(tCluster);
+      tNeighbours.add(sCluster);
+      acceptedPairs.add(pairKey);
+
+      bridge.isPrimaryCrossCluster = true;
+      filteredBridges.push(bridge);
     }
 
-    return filteredBridges;
+    // Internal edges first so the bridges paint on top of them.
+    return [...internalEdges, ...filteredBridges];
   }
 
   private applyClusterForces(): void {
@@ -705,7 +780,8 @@ export class SmartGraphView extends ItemView {
     // Focus cluster anchor strictly at (0, 0)
     const centerX = 0;
     const centerY = 0;
-    const radius = 160;
+    // Distance from the focus cluster to the ring of surrounding clusters.
+    const radius = Math.max(40, this.plugin.settings.clusterSpacing);
 
     let focusClusterId = clusterIds[0];
     this.currentClusters.forEach((c, id) => {
@@ -786,7 +862,8 @@ export class SmartGraphView extends ItemView {
       nodes,
       edges,
       this.plugin.settings.clusterColors,
-      this.plugin.settings.minimumClusterSize
+      this.plugin.settings.minimumClusterSize,
+      this.plugin.settings.maximumClusterCount
     );
 
     // Keep all clustered nodes so graph clusters remain visible
@@ -803,12 +880,34 @@ export class SmartGraphView extends ItemView {
       }
     }
 
+    // Notes with no relationship at all, when the user asked to hide them.
+    // Tested against the full edge set, not the filtered bridge set, so a note
+    // is not hidden merely because its bridge lost the per-cluster cap.
+    const connectedIds = new Set<string>();
+    if (this.plugin.settings.hideUnconnectedNodes) {
+      edges.forEach((e) => {
+        connectedIds.add(typeof e.source === 'object' ? e.source.id : e.source);
+        connectedIds.add(typeof e.target === 'object' ? e.target.id : e.target);
+      });
+    }
+
     // Restore Pinned / Hidden states
     primaryNodes.forEach((node) => {
+      node.isHidden = false;
+
       if (this.pinnedNodes.has(node.id)) {
         node.isPinned = true;
       }
       if (this.hiddenNodes.has(node.id)) {
+        node.isHidden = true;
+      }
+
+      // The focus note always stays visible; it is the anchor of the view.
+      if (
+        this.plugin.settings.hideUnconnectedNodes &&
+        !node.isFocus &&
+        !connectedIds.has(node.id)
+      ) {
         node.isHidden = true;
       }
     });

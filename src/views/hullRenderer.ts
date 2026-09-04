@@ -11,14 +11,17 @@ export class HullRenderer {
     clusters: Map<string, ClusterGroup>,
     selectedNodeId: string | null = null,
     globalOpacity: number = 0.035,
-    padding: number = 18
+    padding: number = 18,
+    minHullNodes: number = 2
   ): void {
     clusters.forEach((cluster) => {
       const nodes = cluster.nodes.filter(
         (n) => n.x !== undefined && n.y !== undefined && !n.isHidden
       );
 
-      if (nodes.length === 0) return;
+      // A lone note is not a group. Wrapping it in a membrane produced a
+      // glowing halo far larger than the node itself, so skip it by default.
+      if (nodes.length < minHullNodes) return;
 
       const containsSelected = selectedNodeId
         ? nodes.some((n) => n.id === selectedNodeId)
@@ -29,7 +32,8 @@ export class HullRenderer {
       const membraneAlpha = containsSelected ? 0.45 : 0.25;
       const glowAlpha = containsSelected ? 0.22 : 0.12;
 
-      const expansionPadding = 24;
+      // Honours the `Cluster Hull Padding` setting instead of a hard-coded 24.
+      const expansionPadding = padding;
 
       ctx.save();
 
@@ -67,7 +71,7 @@ export class HullRenderer {
         const dx = n2.x! - n1.x!;
         const dy = n2.y! - n1.y!;
         const angle = Math.atan2(dy, dx);
-        const radius = Math.max(Math.max(n1.size || 4.5, n2.size || 4.5) + 16, 22);
+        const radius = Math.max(Math.max(n1.size || 4.5, n2.size || 4.5) + expansionPadding * 0.67, 22);
 
         const midX = (n1.x! + n2.x!) / 2;
         const midY = (n1.y! + n2.y!) / 2;

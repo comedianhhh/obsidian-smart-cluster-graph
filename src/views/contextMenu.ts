@@ -5,6 +5,14 @@ export interface ContextMenuCallbacks {
   onOpenNote: (node: GraphNode, inNewTab: boolean) => void;
 }
 
+/**
+ * `dom` is an internal (untyped) property of Obsidian's Menu.
+ * Declaring it locally keeps the access type-safe instead of relying on `@ts-ignore`.
+ */
+interface MenuWithDom extends Menu {
+  dom?: HTMLElement;
+}
+
 export function showNodeContextMenu(
   event: MouseEvent,
   node: GraphNode,
@@ -13,8 +21,8 @@ export function showNodeContextMenu(
 ): void {
   event.preventDefault();
   const menu = new Menu();
-  // @ts-ignore - dom is an internal property of Menu
-  if (menu.dom) menu.dom.addClass('smart-graph-context-menu');
+  const menuDom = (menu as MenuWithDom).dom;
+  if (menuDom) menuDom.addClass('smart-graph-context-menu');
 
   menu.addItem((item) => {
     item

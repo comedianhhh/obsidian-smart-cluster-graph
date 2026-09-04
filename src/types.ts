@@ -119,7 +119,7 @@ export const DEFAULT_SETTINGS: SmartGraphSettings = {
   minimumClusterSize: 3,
   maximumClusterCount: 5,
   clusterSpacing: 140,
-  hullPadding: 10,
+  hullPadding: 18,
   hullOpacity: 0.035,
   defaultZoomLevel: 2.8,
   clusterColors: CLUSTER_MUTED_PALETTE,
@@ -130,7 +130,7 @@ export const DEFAULT_SETTINGS: SmartGraphSettings = {
   followActiveNote: false,
   graphMode: 'neighborhood',
   densityPreset: 'balanced',
-  hideUnconnectedNodes: true,
+  hideUnconnectedNodes: false,
   licenseKey: '',
   isLicensed: false,
 };
